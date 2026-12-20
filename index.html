@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="description" content="길을 놓아 마을을 잇고 수도를 만드는 머리 쓰는 게임">
+<meta property="og:title" content="길 잇는 도시">
+<meta property="og:description" content="길을 놓아 마을을 잇고 수도를 만드는 머리 쓰는 게임">
+<meta name="theme-color" content="#2f7a54">
+<link rel="manifest" href="manifest.json">
+<title>길 잇는 도시</title>
+<link rel="icon" href="icon.svg">
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#2f5d3a;touch-action:none;user-select:none}canvas{display:block}</style>
+</head><body><canvas id="c"></canvas>
+<script src="kit.js"></script>
+<script src="meta.js"></script>
+<script>
+//<logic>
+const W=6,H=7;
+/* 열린 쪽: 북1 동2 남4 서8 */
+const DIR=[[0,-1,1,4],[1,0,2,8],[0,1,4,1],[-1,0,8,2]];
+const SHAPES={line:5,bend:3,tee:7,cross:15};
+const rot=(m,r)=>{for(let k=0;k<r;k++)m=((m<<1)|(m>>3))&15;return m;};
+function draw(s){
+  const r=s.rnd();
+  const sh=r<.27?'line':r<.60?'bend':r<.87?'tee':r<.95?'cross':'dozer';
+  return {sh,r:s.rnd()*4|0};
+}
+/* 속편 지도: 들판 → 강 마을(강에는 곧은 다리만) → 산골(바위를 피해 가기) */
+const MAPS=['들판 도시','강 도시','산골 도시'];
+/* 개통 수에 따른 등급. 오를 때마다 불도저 +1. 마지막(수도)에 닿으면 다음 지도 */
+const RANKS=[[0,'마을'],[3,'읍'],[6,'도시'],[10,'대도시'],[14,'수도']];
+const needOf=(map,r)=>Math.round(RANKS[r][0]*(map===1?.7:1)); // 강 도시는 땅이 좁아 낮게
+const rankOf=(n,map)=>RANKS.filter((r,k)=>n>=needOf(map,k)).length-1;
+function newState(rnd,map=0){
+  const s={rnd,map:map%3,rank:0,cells:Array(W*H).fill(null),hand:[],score:0,day:1,links:0,dozer:1,pairs:[],nextColor:0,over:false};
+  for(let k=0;k<3;k++)s.hand.push(draw(s));
+  s.next=draw(s);s.spots=[];
+  if(s.map===1)for(let x=0;x<W;x++)s.cells[3*W+x]=(x===1||x===4)?{t:'road',sh:'line',r:0,houses:0,bridge:true}:{t:'water'}; // 다리 두 개는 처음부터
+  if(s.map===2){let n=0,g2=0;while(n<5&&g2++<200){const i=W+(s.rnd()*(W*(H-2))|0);if(!s.cells[i]&&!DIR.some(([dx,dy])=>s.cells[i+dx+dy*W]&&s.cells[i+dx+dy*W].t==='rock')){s.cells[i]={t:'rock'};n++;}}}
+  spawn(s,3);spawn(s,3);
+  for(const k of Object.keys(SPOTS))addSpot(s,k);
+  return s;
+}
+const dist=(a,b)=>Math.abs(a%W-b%W)+Math.abs((a/W|0)-(b/W|0));
+/* 명소: 개통하는 길이 지나가면 보상을 받고 다른 빈 땅에 다시 생긴다 */
+const SPOTS={park:'+300',garage:'불도저',market:'점수 2배'};
+function addSpot(s,k){
+  const free=[...s.cells.keys()].filter(i=>!s.cells[i]&&!s.spots.some(o=>o.i===i));
+  if(free.length>4)s.spots.push({i:free[s.rnd()*free.length|0],k});
+}
+/* 새 손님: 처음 두 번은 새 마을 한 쌍, 그 뒤엔 새 마을 하나가 "이미 지은 마을"과 이어 달라고 한다.
+   그래서 깔아 둔 길이 계속 쓰이고 도시가 하나로 자란다 */
+function spawn(s,min){
+  const free=[...s.cells.keys()].filter(i=>!s.cells[i]);
+  const olds=[...s.cells.keys()].filter(i=>s.cells[i]&&s.cells[i].t==='town'&&s.cells[i].done);
+  const old=s.links>=2&&olds.length;
+  if(free.length<(old?1:2))return false;
+  let best=null;
+  for(let t=0;t<80;t++){
+    const a=free[s.rnd()*free.length|0],b=old?olds[s.rnd()*olds.length|0]:free[s.rnd()*free.length|0];
+    if(a===b)continue;
+    const d=dist(a,b),touch=DIR.some(([dx,dy])=>{const x=a%W+dx,y=(a/W|0)+dy,c=x>=0&&y>=0&&x<W&&y<H&&s.cells[y*W+x];return c&&c.t==='road';});
+    const ua=s.cells[a],ub=s.cells[b];
+    s.cells[a]={t:'town',done:false};if(!old)s.cells[b]={t:'town',done:false};
+    const linked=!!route(s,a,b);s.cells[a]=ua;s.cells[b]=ub;
+    if(linked)continue;
+    const sc=(d>=min&&d<=min+1?100:-Math.abs(d-min)*10)-(touch?40:0)+s.rnd();
+    if(!best||sc>best.sc)best={a,b,sc};
+  }
+  if(!best)return false;
+  const c=old?s.cells[best.b].c:s.nextColor++%4;
+  s.cells[best.a]={t:'town',c,lv:3,done:false};
+  if(!old)s.cells[best.b]={t:'town',c,lv:4,done:false};
+  s.pairs.push({a:best.a,b:best.b,c,age:0});
+  // 마을이 명소 자리에 들어서면 명소는 다른 곳으로
+  const lost=(s.spots||[]).filter(o=>s.cells[o.i]&&s.cells[o.i].t==='town');
+  if(lost.length){s.spots=s.spots.filter(o=>!lost.includes(o));lost.forEach(o=>addSpot(s,o.k));}
+  return true;
+}
+const open=c=>!c||c.t==='water'||c.t==='rock'?0:c.t==='town'?15:rot(SHAPES[c.sh],c.r);
+/* a에서 b까지 이어진 가장 짧은 길. 다른 색의 아직 안 이어진 마을은 지나가지 못한다 */
+function route(s,a,b){
+  const prev=new Map([[a,-1]]),q=[a];
+  while(q.length){
+    const i=q.shift();
+    if(i===b){const p=[];for(let k=b;k>=0;k=prev.get(k))p.push(k);return p.reverse();}
+    const x=i%W,y=i/W|0;
+    for(const [dx,dy,out,inn] of DIR){
+      const X=x+dx,Y=y+dy;if(X<0||Y<0||X>=W||Y>=H)continue;
+      const j=Y*W+X,c=s.cells[j];
+      if(prev.has(j)||!c||!(open(s.cells[i])&out)||!(open(c)&inn))continue;
+      if(c.t==='town'&&!c.done&&j!==b)continue;
+      prev.set(j,i);q.push(j);
+    }
+  }
+  return null;
+}
+const canPlace=(s,i,p)=>!s.over&&(p.sh==='dozer'?!!s.cells[i]&&s.cells[i].t==='road':!s.cells[i]||(s.cells[i].t==='water'&&p.sh==='line'&&p.r%2===0));
+/* 손패 k를 i에 놓기 */
+function place(s,k,i){
+  const p=s.hand[k];if(!canPlace(s,i,p))return null;
+  if(p.sh==='dozer')s.cells[i]=s.cells[i].bridge?{t:'water'}:null;
+  else s.cells[i]={t:'road',sh:p.sh,r:p.r,houses:0,bridge:!!s.cells[i]&&s.cells[i].t==='water'};
+  s.spots=s.spots||[];s.hand[k]=s.next||draw(s);s.next=draw(s);s.day++;
+  const done=[];
+  for(const pair of [...s.pairs]){
+    const path=route(s,pair.a,pair.b);if(!path)continue;
+    s.pairs.splice(s.pairs.indexOf(pair),1);
+    const combo=done.length+1,reuse=path.filter(j=>s.cells[j].t==='road'&&s.cells[j].houses>0).length;
+    const hit=s.spots.filter(o=>path.includes(o.i));
+    s.spots=s.spots.filter(o=>!hit.includes(o));
+    const has=k=>hit.some(o=>o.k===k);
+    const pts=((path.length*path.length*10+reuse*60)*combo+(has('park')?300:0))*(has('market')?2:1);
+    if(has('garage'))s.dozer=Math.min(3,s.dozer+1);
+    const gain=Math.round(pts*(1+(s.boost||0)*.05))+(s.spotPlus||0)*100*hit.length;s.score+=gain;s.links++;s.maxCombo=Math.max(s.maxCombo||0,combo);
+    s.cells[pair.a].done=s.cells[pair.b].done=true;
+    s.cells[pair.a].lv=Math.min(7,3+(path.length>>1));s.cells[pair.b].lv=Math.min(8,Math.max(s.cells[pair.b].lv,3+(path.length>>1))+(s.cells[pair.b].visits?1:0)+(combo>1));
+    s.cells[pair.b].visits=(s.cells[pair.b].visits||0)+1;
+    path.forEach(j=>{const c=s.cells[j];if(c.t==='road')c.houses=Math.min(4,c.houses+1+(path.length>=6));});
+    const got=path.length>=5||combo>1;if(got)s.dozer=Math.min(3,s.dozer+1);
+    done.push({path,pts:gain,combo,reuse,got,c:pair.c,hit:hit.map(o=>o.k)});
+  }
+  for(const d of done)for(const k3 of d.hit)addSpot(s,k3);
+  let up=null;
+  if(rankOf(s.links,s.map)>s.rank){s.rank=rankOf(s.links,s.map);s.dozer=Math.min(3,s.dozer+1);up=RANKS[s.rank][1];}
+  for(let k2=0;k2<done.length;k2++)spawn(s,Math.min(6,3+(s.links>>3)));
+  if(s.pairs.length<2)spawn(s,3);
+  const free=s.cells.some(c=>!c),roads=s.cells.some(c=>c&&c.t==='road');
+  if(!free&&!(s.dozer>0&&roads)&&!s.hand.some(h=>h.sh==='dozer'&&roads))s.over=true;
+  if(!s.pairs.length&&!free)s.over=true;
+  return {done,up};
+}
+/* 빈 땅이 없으면 완공할지 불도저로 치울지 고른다 */
+const full=s=>!s.over&&s.cells.every(c=>c);
+/* 모아 둔 불도저를 손패 k에 꺼낸다 */
+function takeDozer(s,k){if(s.over||!s.dozer||s.hand[k].sh==='dozer')return false;s.dozer--;s.hand[k]={sh:'dozer',r:0};return true;}
+//</logic>
+
+const CS=60,GX=15,COL=['#ff5d6c','#3d8bff','#ffb02e','#b06bff'],CN=['빨강','파랑','노랑','보라'];
+let S,sel=0,ghost=-1,T=0,cars=[],lit=[],born={},shown=0,overAt=0,banner=null,clearing=false,fullAt=0,result='';
+const best=()=>store.get('roads-best',0);
+const GY=()=>Math.max(108,(VH-CS*H-150)/2+84);
+const center=i=>({x:GX+(i%W)*CS+CS/2,y:GY()+(i/W|0)*CS+CS/2});
+function reset(daily=false){
+  if(daily){const h={seed:dayHash('roads'),calls:0};S=newState(seeded(h),Math.abs(h.seed)%3);S.h=h;S.daily=true;}
+  else S=newState(Math.random,store.get('roads-map',0));
+  if(window.ready){S.dozer=Math.min(3,S.dozer+META.perk('dozer',daily)+(META.use('dozer2',daily)?2:0));S.boost=META.perk('plan',daily);S.spotPlus=META.perk('spot',daily);}
+  result='';META.hideShare();sel=0;ghost=-1;cars=[];lit=[];born={};shown=0;overAt=0;banner=null;clearing=false;fullAt=0;}
+reset();
+function cellAt(p){const x=Math.floor((p.x-GX)/CS),y=Math.floor((p.y-GY())/CS);return x>=0&&y>=0&&x<W&&y<H?y*W+x:-1;}
+function play(i){
+  const p=S.hand[sel],r=place(S,sel,i);
+  if(!r){tone(120,.08,'square',.06);return;}
+  const c=center(i);born[i]=T;
+  if(p.sh==='dozer'){burst(c.x,c.y,'#d9b87a',22,160);shake=6;tone(110,.25,'sawtooth',.14,-50);}
+  else{tone(260,.07,'square',.07,-80);burst(c.x,c.y+10,'#e8dcc0',6,50);buzz(10);}
+  if(r.up)setTimeout(()=>{banner={t:T,n:r.up};fanfare();shake=10;},900);
+  r.done.forEach((d,n)=>{
+    setTimeout(()=>{
+      lit.push({path:d.path,c:d.c,t:T});
+      d.path.forEach((j,k)=>setTimeout(()=>{const q=center(j);born[j]=T;burst(q.x,q.y,COL[d.c],8,100);tone(note(k+n*2),.14,'triangle',.11);},k*70));
+      setTimeout(()=>{
+        const e=center(d.path[d.path.length-1]);pop(e.x,e.y-28,`+${d.pts}`,24,'#ffe066');
+        pop(195,GY()+CS*3,d.combo>1?`${d.combo}연속 개통!`:'개통!',d.combo>1?36:30,'#fff');
+        if(d.got||d.hit.includes('garage'))pop(195,GY()+CS*3+40,'불도저 +1',17,'#ffd9a0');
+        d.hit.forEach((h,hi)=>{const at=d.path.find(j=>born[j]);const q=center(at===undefined?d.path[0]:at);if(h!=='garage')pop(195,GY()+CS*3-42-hi*26,h==='park'?'공원 산책로 +300':'장터 대박 ×2',18,'#ffe066');burst(q.x,q.y,'#ffe066',20,170);});
+        fanfare();shake=8+d.combo*3;buzz(40);
+        for(let k=0;k<3+d.path.length/2;k++)cars.push({path:d.path,c:['#ff5d6c','#3d8bff','#ffd54a','#fff','#7ed957'][Math.random()*5|0],s:-k*.9,v:rand(1.6,2.4),dir:1});
+        if(cars.length>26)cars.splice(0,cars.length-26);
+      },d.path.length*70);
+    },n*500);
+  });
+}
+cv.addEventListener('pointerdown',e=>{
+  const p=pos(e);
+  if(META.open())return;
+  if(S.over){if(T-overAt>1.2){if(S.rank>=RANKS.length-1)store.set('roads-map',(S.map+1)%3);reset(false);}return;}
+  if(p.y<60&&p.x>336){MUTE=!MUTE;return;}
+  if(full(S)&&!clearing){
+    if(!fullAt||T-fullAt<1.4)return;
+    const y=GY()+CS*3;
+    if(p.x>40&&p.x<350&&p.y>y&&p.y<y+56){S.over=true;return;}
+    if(p.x>40&&p.x<350&&p.y>y+66&&p.y<y+122){
+      let k=S.hand.findIndex(h=>h.sh==='dozer');if(k<0&&takeDozer(S,sel))k=sel;
+      if(k>=0){sel=k;ghost=-1;clearing=true;tone(600,.12,'square',.08,200);}}
+    return;
+  }
+  if(p.y>VH-108){
+    clearing=false;
+    if(p.x<282){const k=clamp(Math.floor((p.x-12)/90),0,2);
+      if(k!==sel){sel=k;tone(420,.05);}
+      else if(S.hand[k].sh==='dozer'){S.hand[k]=draw(S);S.dozer=Math.min(3,S.dozer+1);tone(300,.08);}
+      else{S.hand[k].r=(S.hand[k].r+1)%4;tone(520,.05,'square',.06);}}
+    else if(takeDozer(S,sel)){ghost=-1;tone(600,.12,'square',.08,200);}
+    return;
+  }
+  const i=cellAt(p);if(i<0||!canPlace(S,i,S.hand[sel]))return;
+  if(ghost!==i){ghost=i;tone(600,.04);return;}
+  ghost=-1;clearing=false;fullAt=0;play(i);
+});
+function road(x,y,m,w,col){
+  g.strokeStyle=col;g.lineWidth=w;g.lineCap='butt';
+  const h=CS/2,ends=[[0,-h],[h,0],[0,h],[-h,0]].filter((_,k)=>m>>k&1);
+  g.beginPath();
+  if(ends.length===2&&ends[0][0]*ends[1][0]+ends[0][1]*ends[1][1]===0){g.moveTo(x+ends[0][0],y+ends[0][1]);g.quadraticCurveTo(x,y,x+ends[1][0],y+ends[1][1]);}
+  else ends.forEach(([dx,dy])=>{g.moveTo(x,y);g.lineTo(x+dx,y+dy);});
+  g.stroke();
+  if(ends.length>2)circ(x,y,w/2,col);
+}
+function roadTile(x,y,m){
+  road(x,y,m,24,'#d8cdb4');road(x,y,m,18,'#4a5263');
+  g.setLineDash([5,6]);road(x,y,m,2,'#fff8');g.setLineDash([]);
+}
+function tiny(x,y,k){const col=['#ff8a65','#4fc3ff','#ffd54a','#b388ff'][k%4];g.fillStyle='#fff4dc';g.fillRect(x-5,y-4,10,8);poly(col,x-7,y-4,x,y-11,x+7,y-4);g.fillStyle='#6b7f92';g.fillRect(x-1.5,y-1,3,5);}
+function dozer(x,y){round(x-16,y+2,32,11,5,'#333a48');for(let k=-11;k<=11;k+=11)circ(x+k,y+8,3,'#8a93a5');round(x-12,y-10,22,13,3,'#ffb02e');round(x-8,y-20,12,11,2,'#ffd067');g.fillStyle='#8a5a12';g.fillRect(x+13,y-8,5,20);}
+let last=performance.now();
+function frame(now){
+  const dt=Math.min(.05,(now-last)/1000);last=now;T+=dt;
+  g.save();
+  const night=(Math.sin(S.day/14-1.4)+1)/2;
+  g.fillStyle=`rgb(${lerp(98,46,night)|0},${lerp(160,70,night)|0},${lerp(92,100,night)|0})`;g.fillRect(-200,-10,800,VH+20);
+  if(shake>0){g.translate(rand(-shake,shake),rand(-shake,shake));shake=Math.max(0,shake-dt*34);}
+  const gy=GY();
+  { // 판 밖 풍경: 위에는 먼 도시, 아래에는 차가 다니는 큰길
+    const top=gy-40,bot=gy+CS*H+22;
+    for(let k=0;k<17;k++){const h=14+(k*37%26),x=k*24-6;round(x,top-h,19,h,2,['#4f7f68','#5a8c73','#467460'][k%3]);for(let j=0;j<h-8;j+=7){g.fillStyle=night>.45||(k+j)%3===0?'#ffe98a':'#cfe8d8';g.fillRect(x+4,top-h+4+j,3,3);g.fillRect(x+12,top-h+4+j,3,3);}}
+    g.fillStyle='#4a5263';g.fillRect(-60,bot,520,18);g.fillStyle='#fff9';for(let x=-40;x<430;x+=26)g.fillRect(x,bot+8,12,2);
+    for(let k=0;k<5;k++){const dir=k%2?-1:1,x=dir>0?((T*(46+k*7)+k*97)%480)-45:435-((T*(40+k*6)+k*131)%480);round(x-9,bot+(dir>0?9:1),18,7,3,['#ff5d6c','#3d8bff','#ffd54a','#fff','#b06bff'][k]);}
+    if(VH-bot>150)for(let k=0;k<9;k++)tree(14+k*45,bot+40+(k%2)*8,1,T);
+    birds(T,top-34,4);
+  }
+  round(GX-7,gy-7,CS*W+14,CS*H+14,16,'#00000030');
+  const p=S.hand[sel];
+  for(let i=0;i<W*H;i++){const c=center(i);round(c.x-CS/2+1,c.y-CS/2+1,CS-2,CS-2,7,((i%W)+(i/W|0))%2?'#86c46a':'#90cd73');
+    if(!S.cells[i]){if((i*37)%5===0){circ(c.x-12,c.y+9,6,'#4f9e52');circ(c.x-8,c.y+4,6,'#5fb35f');tree(c.x+13,c.y+16,.8,T);}else if((i*11)%9===2){pine(c.x-10,c.y+12,.8);pine(c.x+6,c.y+17,.65);}else if((i*13)%7===0){circ(c.x+12,c.y-10,2.4,'#fff6a8');circ(c.x+17,c.y-4,2,'#ffd0e0');}}}
+  for(let i=0;i<W*H;i++){const c=S.cells[i];if(!c)continue;const q=center(i);
+    if(c.t==='water'||c.bridge){g.fillStyle='#3a93c9';g.fillRect(q.x-CS/2,q.y-CS/2+1,CS,CS-2);g.fillStyle='#ffffff55';g.fillRect(q.x-20+Math.sin(T*2+i)*6,q.y-12,14,2);g.fillRect(q.x+4+Math.sin(T*2.4+i)*6,q.y+12,16,2);if(c.bridge){g.fillStyle='#a9743f';g.fillRect(q.x-17,q.y-CS/2,34,CS);}}
+    else if(c.t==='rock'){poly('#7d8593',q.x-27,q.y+20,q.x-6,q.y-22,q.x+14,q.y+20);poly('#959dac',q.x-6,q.y+20,q.x+11,q.y-8,q.x+28,q.y+20);poly('#fff',q.x-13,q.y-7,q.x-6,q.y-22,q.x+1,q.y-7);}
+  }
+  for(let i=0;i<W*H;i++){const c=S.cells[i];if(!c||c.t!=='road')continue;const q=center(i);roadTile(q.x,q.y,rot(SHAPES[c.sh],c.r));}
+  // 개통 빛
+  lit=lit.filter(l=>T-l.t<1.6);
+  for(const l of lit){const k=Math.min(1,(T-l.t)*14/l.path.length);g.globalAlpha=1.6-(T-l.t);g.strokeStyle=COL[l.c];g.lineWidth=9;g.lineCap='round';g.lineJoin='round';g.beginPath();l.path.slice(0,Math.max(2,Math.ceil(k*l.path.length))).forEach((j,n)=>{const q=center(j);n?g.lineTo(q.x,q.y):g.moveTo(q.x,q.y);});g.stroke();g.globalAlpha=1;}
+  // 차
+  for(const car of cars){
+    car.s+=dt*car.v*car.dir;const n=car.path.length-1;
+    if(car.s>n){car.s=n;car.dir=-1;}if(car.s<0&&car.dir<0){car.s=0;car.dir=1;}
+    if(car.s<0)continue;
+    const k=Math.min(n-1,car.s|0),f=car.s-k,a=center(car.path[k]),b=center(car.path[k+1]);
+    if(!S.cells[car.path[k]]||!S.cells[car.path[k+1]])continue;
+    const x=lerp(a.x,b.x,f),y=lerp(a.y,b.y,f),ang=Math.atan2((b.y-a.y)*car.dir,(b.x-a.x)*car.dir);
+    g.save();g.translate(x,y);g.rotate(ang);round(-7,1,14,8,3,car.c);g.fillStyle='#223';g.fillRect(1,2.5,3,5);if(night>.6){g.fillStyle='#fff6a8';g.fillRect(6,2,3,2);g.fillRect(6,6,3,2);}g.restore();
+  }
+  // 명소 (길 위에도 보이게)
+  for(const o of S.spots||[]){const c=center(o.i),built=!!S.cells[o.i],y=c.y+(built?-13:-3)+Math.sin(T*3+o.i)*1.5;
+    circ(c.x,y,14,'#fff8e7');
+    if(o.k==='park'){circ(c.x-4,y-2,6,'#43ad5d');circ(c.x+4,y-3,7,'#5cc245');g.fillStyle='#7a5230';g.fillRect(c.x-1.5,y+1,3,8);}
+    else if(o.k==='garage'){g.save();g.translate(c.x,y);g.scale(.55,.55);dozer(0,0);g.restore();}
+    else{g.fillStyle='#fff';g.fillRect(c.x-9,y-1,18,9);for(let k=0;k<4;k++){g.fillStyle=k%2?'#fff':'#ff5d6c';g.fillRect(c.x-10+k*5,y-8,5,8);}g.fillStyle='#a9743f';g.fillRect(c.x-6,y+3,12,3);}
+    round(c.x-24,y+13,48,14,7,'#1b3a2ad0');text(SPOTS[o.k],c.x,y+20,10,'#ffe9a8');}
+  // 집과 마을 (뒤에서 앞으로)
+  for(let i=0;i<W*H;i++){
+    const c=S.cells[i];if(!c||c.t==='water'||c.t==='rock')continue;const q=center(i),k=born[i]?Math.min(1,(T-born[i])*3):1,s=.4+.6*back(k);
+    if(c.t==='road'){const spots=[[-20,-16],[20,21],[20,-16],[-20,21]];for(let h=0;h<c.houses;h++){g.save();g.translate(q.x+spots[h][0],q.y+spots[h][1]);g.scale(s,s);tiny(0,0,i+h);g.restore();}}
+    else{
+      const pulse=c.done?0:Math.sin(T*4)*2;
+      const wanted=S.pairs.some(pr=>pr.b===i&&c.done);if(wanted){oval(q.x,q.y+13,31+Math.sin(T*6)*3,19,'#ffffffcc');}
+      g.globalAlpha=c.done&&!wanted?.55:1;oval(q.x,q.y+13,26+pulse,15+pulse*.6,COL[c.c]);g.globalAlpha=1;
+      building(c.done?c.lv:4,q.x,q.y+14,.78*s,T);
+      if(!c.done||wanted){const b=Math.sin(T*5+c.c)*3;circ(q.x+19,q.y-22+b,10,'#fff');poly('#fff',q.x+13,q.y-16+b,q.x+17,q.y-8+b,q.x+22,q.y-14+b);circ(q.x+19,q.y-22+b,6,COL[c.c]);}
+    }
+  }
+  if(ghost>=0&&!S.over&&canPlace(S,ghost,S.hand[sel])){
+    const h=S.hand[sel],c=center(ghost);
+    if(h.sh==='dozer'){g.globalAlpha=.6+.3*Math.sin(T*6);dozer(c.x,c.y);g.globalAlpha=1;}
+    else{
+      g.globalAlpha=.7;roadTile(c.x,c.y,rot(SHAPES[h.sh],h.r));g.globalAlpha=1;
+      const under=S.cells[ghost];S.cells[ghost]={t:'road',sh:h.sh,r:h.r,houses:0};
+      const ways=S.pairs.map(pr=>({pr,path:route(S,pr.a,pr.b)})).filter(o=>o.path);
+      S.cells[ghost]=under;
+      for(const w of ways){g.strokeStyle=COL[w.pr.c];g.lineWidth=6;g.setLineDash([8,7]);g.lineDashOffset=-T*30;g.beginPath();w.path.forEach((j,n)=>{const q=center(j);n?g.lineTo(q.x,q.y):g.moveTo(q.x,q.y);});g.stroke();g.setLineDash([]);}
+      if(ways.length)text(ways.length>1?`${ways.length}곳 개통!`:'개통!',c.x,c.y-38,17,'#fff');
+    }
+    g.lineWidth=3;g.strokeStyle='#fff';g.strokeRect(c.x-CS/2+2,c.y-CS/2+2,CS-4,CS-4);
+  }
+  // 놓을 수 있는 칸
+  if(S.day<4&&!S.over)for(let i=0;i<W*H;i++)if(!S.cells[i]&&S.pairs.some(pr=>dist(i,pr.a)===1)){const c=center(i);g.globalAlpha=.4+.35*Math.sin(T*6);text('✦',c.x,c.y,18,'#fff');g.globalAlpha=1;}
+  drawFX(dt);
+  g.restore();
+  hud(dt);
+  requestAnimationFrame(frame);
+}
+function hud(dt){
+  shown=lerp(shown,S.score,Math.min(1,dt*8));
+  round(12,10,130,52,15,'#0f2a1fdd');text('도시 점수',24,26,11,'#bfe8cf','left');text(Math.round(shown).toLocaleString(),24,46,21,'#fff','left',900);
+  round(148,10,182,52,15,'#0f2a1fdd');const nr=RANKS[S.rank+1];text(`${RANKS[S.rank][1]} · 개통 ${S.links}${nr?` (${nr[1]}까지 ${needOf(S.map,S.rank+1)-S.links})`:''}`,160,26,12,'#ffe066','left');text(`최고 ${Math.max(best(),S.score).toLocaleString()}`,160,46,13,'#cfe8d8','left');
+  round(340,16,40,40,12,'#0f2a1fdd');text(MUTE?'🔇':'🔊',360,37,18);
+  const free=S.cells.filter(c=>!c).length;
+  text(S.over?'':ghost>=0?'한 번 더 누르면 놓습니다':S.day>=4&&S.day<8?'길이 명소를 지나며 개통되면 보너스!':S.day<4?(S.map===1?'강은 다리로 건넙니다 (곧은 길을 세로로 놓으면 새 다리)':'같은 색 두 마을 잇기 · 칸을 두 번 눌러 놓기'):free<8?`빈 땅 ${free}칸! 불도저를 아끼세요`:'길게 · 한 번에 여러 곳 = 큰 점수',195,GY()-20,13,'#f0fff4');
+  const by=VH-106;
+  round(8,by,374,96,22,'#0f2a1fee');
+  S.hand.forEach((p,k)=>{
+    const x=12+k*90+43,y=by+44;
+    round(x-41,by+8,82,80,16,k===sel?'#2f7a54':'#ffffff14');
+    g.save();g.translate(x,y);g.scale(.8,.8);
+    if(p.sh==='dozer')dozer(0,0);else{round(-30,-30,60,60,8,'#86c46a');roadTile(0,0,rot(SHAPES[p.sh],p.r));}
+    g.restore();
+    text(p.sh==='dozer'?(k===sel?'눌러서 버리기':'길 철거'):k===sel?'↻ 눌러 돌리기':'',x,by+78,10,'#d9ffe8');
+  });
+  if(S.next){const nx=346,ny=by-30;round(nx-40,ny-22,74,46,12,'#0f2a1fdd');text('다음',nx-22,ny+1,11,'#bfe8cf');g.save();g.translate(nx+10,ny+1);g.scale(.55,.55);if(S.next.sh==='dozer')dozer(0,0);else{round(-30,-30,60,60,8,'#86c46a');roadTile(0,0,rot(SHAPES[S.next.sh],S.next.r));}g.restore();}
+  g.globalAlpha=S.dozer?1:.4;round(288,by+8,88,80,16,'#5a4520');dozer(332,by+40);text(`불도저 ${S.dozer}`,332,by+72,12,'#ffe9b0');g.globalAlpha=1;
+  if(banner){const k=T-banner.t;if(k>2)banner=null;else{const a=k<.25?back(k/.25):k>1.6?(2-k)/.4:1;g.save();g.translate(195,150);g.scale(a,a);
+    round(-140,-38,280,76,20,'#fff8e7');text(`${banner.n}(으)로 승격!`,0,-9,22,'#2a4a30','center',900);text(S.rank>=RANKS.length-1?`다음 판은 ${MAPS[(S.map+1)%3]}`:'불도저 +1',0,19,13,'#7a8a5a');g.restore();
+    if(S.rank>=RANKS.length-1&&k<.05)store.set('roads-map',(S.map+1)%3);}}
+  if(full(S)&&!clearing){
+    if(!fullAt)fullAt=T;
+    if(T-fullAt>1.4){
+      const y=GY()+CS*3;round(24,y-76,342,212,22,'#0f2a1ff2');
+      text('빈 땅이 없어요!',195,y-46,23,'#fff','center',900);text(`불도저 ${S.dozer+S.hand.filter(h=>h.sh==='dozer').length}번 남음`,195,y-18,13,'#bfe8cf');
+      round(40,y,310,56,16,'#2f8f5b');text('🏁 도시 완공 (점수 확정)',195,y+28,17);
+      const can=S.dozer>0||S.hand.some(h=>h.sh==='dozer');g.globalAlpha=can?1:.4;round(40,y+66,310,56,16,'#8a6a2a');text('🚜 길을 치우고 계속하기',195,y+94,17);g.globalAlpha=1;}
+  }else if(clearing)text('치울 길을 두 번 누르세요',195,GY()+CS*H+12,14,'#ffe9a8');
+  if(S.over){
+    if(!overAt){overAt=T;store.set('roads-best',Math.max(best(),S.score));if(!S.paid){S.paid=true;result=META.end({score:S.score,stars:Math.floor(S.score/1000)+S.rank*4,info:`${S.links}곳 개통 · ${RANKS[S.rank][1]}`,daily:S.daily,links:S.links,combo:S.maxCombo||0,map:S.map,rank:S.rank});}tone(300,.6,'sawtooth',.14,-220);}
+    g.fillStyle='#06170fcc';g.fillRect(-200,0,800,VH);
+    const y=VH*.32;text('도시 완공!',195,y,26);text(`${MAPS[S.map]} · ${RANKS[S.rank][1]}`,195,y-34,14,'#ffe9a8');text(`${S.score.toLocaleString()}점`,195,y+46,26,'#ffe066');text(`${S.links}곳 개통 · ${S.day}일`,195,y+80,15,'#d9ffe8');
+    building(Math.min(8,3+(S.links>>2)),195,y+180,2,T);text(result,195,y+216,15,'#ffe066');text('눌러서 새 도시',195,y+248,17,'#9ee7ff');
+  }
+}
+requestAnimationFrame(frame);
+{const v=saved('roads');if(v){S=v.S;S.rnd=S.h?seeded(S.h):Math.random;cars=v.cars;if(!S.spots){S.spots=[];for(const k of Object.keys(SPOTS))addSpot(S,k);S.next=draw(S);}shown=S.score;}}
+autosave('roads',()=>S.over?null:{S,cars});
+META.setup({key:'roads',title:'길 잇는 도시',sub:'길을 놓아 마을을 잇고 수도를 만드세요',has:()=>!!saved('roads')&&S.day>1,start:reset,
+  help:[['같은 색 마을 잇기','아래 조각을 고르고 칸을 두 번 누르면 놓입니다. 고른 조각을 다시 누르면 돌아갑니다.'],['길게, 한 번에','길이 길수록, 한 번에 여러 곳을 열수록 점수가 큽니다. 명소를 지나면 보너스.'],['땅이 모자라면','불도저로 길을 치우거나 도시를 완공합니다. 개통 14곳이면 수도, 다음 지도로.']],
+  perks:[{id:'dozer',n:'불도저 창고',d:'시작 불도저 +1',max:2,cost:30},{id:'plan',n:'도시 계획',d:'개통 점수 +5%',max:5,cost:20},{id:'spot',n:'명소 가꾸기',d:'명소 통과마다 +100점',max:3,cost:20}],
+  items:[{id:'dozer2',n:'중장비 빌리기',d:'불도저 +2로 시작',cost:15}],
+  achievements:[{id:'first',n:'첫 개통',d:'처음으로 판을 끝내기',star:10,ok:r=>r.links>0},{id:'combo',n:'일석삼조',d:'한 수에 3곳 개통',star:20,ok:r=>r.combo>=3},{id:'ten',n:'도시 탄생',d:'한 판에 10곳 개통',star:15,ok:r=>r.links>=10},{id:'capital',n:'수도',d:'한 판에 14곳 개통',star:40,ok:r=>r.rank>=4},{id:'rich',n:'번영',d:'14,000점 넘기',star:30,ok:r=>r.score>=14000},{id:'mount',n:'산골 개척',d:'산골 도시에서 8곳 개통',star:25,ok:r=>r.map===2&&r.links>=8}]});
+window.ready=true;
+music(260,294,[0,-5,-3,2]);
+</script></body></html>
