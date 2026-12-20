@@ -94,7 +94,7 @@ const META=(()=>{
     const w=wallet(),d=today();if(w.last===d)return false;
     const y=new Date(Date.parse(d)-864e5).toISOString().slice(0,10);
     if(w.last)setTimeout(()=>track(cfg.key+'-return'),3000);w.streak=w.last===y?w.streak+1:1;w.last=d;
-    const got=5+Math.min(5,w.streak-1)+Math.floor(townSum(w)/5);w.star+=got;putW(w);
+    const got=5+Math.min(5,w.streak-1)+Math.floor(townSum(w)/5);w.star+=got;putW(w);if(w.streak===1&&!me.runs&&w.star===20+got)return false;
     show(`<h1>★ +${got}</h1><p>${w.streak}일째 접속. 매일 오면 조금씩 늘고, 내 왕국이 클수록 더 받습니다.</p><button class="go" data-a="back">받기</button>`);
     bind({back:home});return true;
   }
