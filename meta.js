@@ -1,5 +1,8 @@
 /* 두 게임 공용: 시작 화면, 별, 영구 강화, 1회용 도움, 업적, 기록, 오늘의 도전, 내 왕국, 출석 */
 const PREVIEW=location.search.includes('pv');
+/* 방문·플레이 횟수만 센다 (외부 무료 카운터 abacus). 주소 뒤에 ?me=1 을 한 번 붙이면 이 기기는 안 센다 */
+if(location.search.includes('me=1'))store.set('nocount',1);
+const track=name=>{if(PREVIEW||!location.hostname.endsWith('github.io')||store.get('nocount',0))return;try{fetch('https://abacus.jasoncameron.dev/hit/hpe620bd0905ec/'+name,{referrerPolicy:'no-referrer'}).catch(()=>{});}catch(e){}};
 const today=()=>{const d=new Date(Date.now()+9*3600e3);return d.toISOString().slice(0,10);}; // 한국 날짜
 /* 이어 하기에서도 같은 순서가 나오는 정해진 난수 (오늘의 도전용) */
 const seeded=h=>()=>{let t=(h.seed+(h.calls++)*0x6D2B79F5)|0;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return((t^(t>>>14))>>>0)/4294967296;};
@@ -44,8 +47,8 @@ const META=(()=>{
       <button data-a="help">❔ 하는 법</button><p style="text-align:center;margin-top:14px"><a href="privacy.html" style="color:#7fa3bd">개인정보 처리 안내</a></p>`);
     let sure=0;
     bind({cont:hide,
-      new:(v,b)=>{if(has&&Date.now()-sure>2500){sure=Date.now();b.textContent='한 번 더 누르면 하던 판이 지워집니다';return;}hide();cfg.start(false);},
-      daily:(v,b)=>{if(has&&Date.now()-sure>2500){sure=Date.now();b.textContent='한 번 더 누르면 하던 판 대신 시작';return;}hide();cfg.start(true);},
+      new:(v,b)=>{if(has&&Date.now()-sure>2500){sure=Date.now();b.textContent='한 번 더 누르면 하던 판이 지워집니다';return;}hide();track(cfg.key+(me.runs?'-again':'-first'));cfg.start(false);},
+      daily:(v,b)=>{if(has&&Date.now()-sure>2500){sure=Date.now();b.textContent='한 번 더 누르면 하던 판 대신 시작';return;}hide();track(cfg.key+'-daily');cfg.start(true);},
       town,shop,ach,top,help,games:()=>{location.href='index.html';}});
   }
   function help(){show(`${head('하는 법')}${cfg.help.map((t,i)=>`<div class="row"><div><b>${i+1}. ${t[0]}</b>${t[1]}</div></div>`).join('')}<button class="go" data-a="back">알겠어요</button>`);bind({back:home});}
@@ -90,7 +93,7 @@ const META=(()=>{
   function attend(){
     const w=wallet(),d=today();if(w.last===d)return false;
     const y=new Date(Date.parse(d)-864e5).toISOString().slice(0,10);
-    w.streak=w.last===y?w.streak+1:1;w.last=d;
+    if(w.last)setTimeout(()=>track(cfg.key+'-return'),3000);w.streak=w.last===y?w.streak+1:1;w.last=d;
     const got=5+Math.min(5,w.streak-1)+Math.floor(townSum(w)/5);w.star+=got;putW(w);
     show(`<h1>★ +${got}</h1><p>${w.streak}일째 접속. 매일 오면 조금씩 늘고, 내 왕국이 클수록 더 받습니다.</p><button class="go" data-a="back">받기</button>`);
     bind({back:home});return true;
@@ -104,6 +107,7 @@ const META=(()=>{
       box=el('div','','<div class="in"></div>');box.id='meta';document.body.appendChild(box);
       box.addEventListener('pointerdown',e=>e.stopPropagation());
       if(PREVIEW)return;
+      track(cfg.key+'-visit');
       const m=el('button','mbtn','☰ 메뉴');m.onclick=()=>{shareBtn.style.display='none';home();};pin(m,10,66);
       shareBtn=el('button','mbtn','📋 결과 복사');shareBtn.style.display='none';pin(shareBtn,139,66);
       if(!attend())home();
@@ -115,6 +119,7 @@ const META=(()=>{
     use(id,daily){if(daily||!me.item[id])return false;me.item[id]--;save();return true;},
     /* 판이 끝났을 때: 별·업적·기록. 화면에 적을 글을 돌려준다 */
     end(r){
+      track(cfg.key+'-end');
       const w=wallet();let star=r.stars;me.runs++;
       if(r.daily){if(!me.daily[today()])star+=15;me.daily={[today()]:Math.max(me.daily[today()]||0,r.score)};}
       const fresh=cfg.achievements.filter(a=>!me.got.includes(a.id)&&a.ok(r,me));
