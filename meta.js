@@ -28,23 +28,68 @@ const META=(()=>{
 #meta .row button{width:auto;margin:0;padding:9px 12px;font-size:14px;white-space:nowrap}
 #meta .star{float:right;background:#0007;border-radius:12px;padding:6px 11px;font-weight:800;color:#ffe066;font-size:15px}
 #meta canvas{width:100%;border-radius:16px;margin-top:6px}
+#meta.home .in{padding:0 14px 14px;text-align:center}
+#meta .hero{position:relative;margin:0 -14px}
+#meta .hero canvas{display:block;width:100%;border-radius:0 0 28px 28px;margin:0}
+#meta .hero .star{position:absolute;right:10px;top:10px;float:none;border:2px solid #ffe066}
+#meta button{box-shadow:0 5px 0 #0009;text-shadow:0 2px 0 #0006;margin-top:12px}
+#meta button:active{transform:translateY(4px);box-shadow:0 1px 0 #0009}
+#meta button.go{background:linear-gradient(#5fd07f,#2b8c52);border:2px solid #bdf5c8;border-radius:20px}
+#meta button.gold{background:linear-gradient(#e0ae2b,#94690c);border:2px solid #ffe59a;border-radius:18px}
+#meta.home button.go{font-size:25px;padding:17px;margin-top:-22px;position:relative;animation:beat 1.4s ease-in-out infinite}
+@keyframes beat{50%{scale:1.04}}
+#meta .dock{display:grid;grid-template-columns:repeat(4,1fr);gap:9px;margin-top:6px}
+#meta .dock button{padding:10px 0 8px;font-size:12px;background:linear-gradient(#3b6a94,#20405f);border:2px solid #7fb0d8}
+#meta .dock i{display:block;font-style:normal;font-size:27px;line-height:1.3}
+#meta .mini{display:flex;justify-content:center;gap:16px;margin-top:16px;font-size:12px}
+#meta .mini button{width:auto;margin:0;padding:6px 12px;font-size:12px;background:#ffffff18;box-shadow:none}
+#meta .mini a{color:#7fa3bd;align-self:center}
 .mbtn{position:fixed;z-index:3;border:0;border-radius:10px;background:#000a;color:#fff;font:800 13px system-ui,sans-serif;padding:6px 11px;cursor:pointer}
 `));
   }
-  function show(html){box.style.display='block';box.firstChild.innerHTML=html;box.scrollTop=0;}
+  function show(html){box.classList.remove('home');box.style.display='block';box.firstChild.innerHTML=html;box.scrollTop=0;}
   const hide=()=>{box.style.display='none';};
   const head=t=>`<span class="star">★ ${wallet().star}</span><h2>${t}</h2>`;
   function bind(map){for(const b of box.querySelectorAll('[data-a]'))b.onclick=()=>{tone(520,.05);const [a,v]=b.dataset.a.split(':');map[a]&&map[a](v,b);};}
 
+  /* 시작 화면 그림: 게임 속 그리기 도구(kit.js)로 움직이는 풍경과 제목을 그린다 */
+  function hero(c){
+    const x=c.getContext('2d'),war=cfg.key==='conquer';
+    const draw=ms=>{
+      if(!c.isConnected||box.style.display==='none')return;
+      const t=ms/1000,old=g;g=x;x.save();x.setTransform(2,0,0,2,0,0);
+      const sky=x.createLinearGradient(0,0,0,270);sky.addColorStop(0,war?'#3b2b6b':'#3f9be0');sky.addColorStop(1,war?'#f08a5d':'#bfe9ff');x.fillStyle=sky;x.fillRect(0,0,360,270);
+      cloud((t*9)%460-50,104,.8,.8);cloud((t*5+230)%460-50,128,.55,.6);birds(t,96,3);
+      oval(70,300,190,112,war?'#5a4a7c':'#6fbf73');oval(300,312,200,116,war?'#4c3f70':'#5fae68');oval(180,338,250,112,war?'#6d8f4e':'#8fd07a');
+      if(war){
+        building(7,180,222,1.5,t);building(5,66,236,1.05,t);building(5,298,234,1.05,t);
+        pine(24,252,1.1);pine(338,250,1.2);pine(118,246,.8);
+        [[122,0,'#e5484d'],[240,2,'#3b82f6']].forEach(([px,o,col])=>{const y=228-Math.abs(Math.sin(t*2.4+o))*16;x.save();x.translate(px,y);x.rotate(Math.sin(t*2.4+o)*.35);round(-15,-15,30,30,7,'#fff');[[-7,-7],[0,0],[7,7]].forEach(p=>circ(p[0],p[1],3,col));x.restore();});
+      }else{
+        x.lineCap='round';x.strokeStyle='#7b7f86';x.lineWidth=18;x.beginPath();x.moveTo(-10,250);x.bezierCurveTo(100,214,230,270,370,232);x.stroke();
+        x.strokeStyle='#ffe27a';x.lineWidth=2;x.setLineDash([8,9]);x.lineDashOffset=-t*20;x.stroke();x.setLineDash([]);
+        building(3,48,218,1.05,t);building(5,118,206,1.15,t);building(6,192,214,1.3,t);building(4,272,210,1.1,t);mill(330,222,1.1,t);
+        tree(20,254,1,t);tree(150,252,.9,t);tree(246,262,1.05,t);tree(344,258,.8,t);
+        const u=(t*.14)%1,v=1-u,cx=v*v*v*-10+3*v*v*u*100+3*v*u*u*230+u*u*u*370,cy=v*v*v*250+3*v*v*u*214+3*v*u*u*270+u*u*u*232;
+        round(cx-11,cy-11,22,12,4,'#ff5d5d');round(cx-5,cy-17,12,8,3,'#ffd3d3');circ(cx-6,cy+2,3.4,'#222');circ(cx+6,cy+2,3.4,'#222');
+      }
+      x.font='900 44px system-ui,"Malgun Gothic",sans-serif';x.textAlign='center';x.lineJoin='round';x.textBaseline='alphabetic';
+      const ty=84+Math.sin(t*2)*2.5;x.strokeStyle=war?'#2a1240':'#123b63';x.lineWidth=10;x.strokeText(cfg.title,180,ty);x.fillStyle='#ffe98a';x.fillText(cfg.title,180,ty);
+      x.restore();g=old;requestAnimationFrame(draw);
+    };
+    draw(performance.now());
+  }
+
   function home(){
     const has=cfg.has();
-    show(`<span class="star">★ ${wallet().star}</span><h1>${cfg.title}</h1><p>${cfg.sub}</p>
+    show(`<div class="hero"><canvas width="720" height="540" aria-label="${cfg.title}"></canvas><span class="star">★ ${wallet().star}</span></div>
       ${has?'<button class="go" data-a="cont">▶ 이어하기</button>':''}
       <button class="${has?'':'go'}" data-a="new">${has?'새 판 시작':'▶ 시작하기'}</button>
       <button class="gold" data-a="daily">📅 오늘의 도전 ${me.daily[today()]?'· 내 기록 '+me.daily[today()]:'· 첫 도전 ★15'}</button>
-      <div class="two"><button data-a="town">🏰 내 왕국</button><button data-a="shop">⬆ 강화</button></div>
-      <div class="two"><button data-a="ach">🏅 업적 ${me.got.length}/${cfg.achievements.length}</button><button data-a="top">📊 내 기록</button></div>
-      <button data-a="help">❔ 하는 법</button><p style="text-align:center;margin-top:14px"><a href="privacy.html" style="color:#7fa3bd">개인정보 처리 안내</a></p>`);
+      <p style="margin-top:14px">${cfg.sub}</p>
+      <div class="dock"><button data-a="town"><i>🏰</i>내 왕국</button><button data-a="shop"><i>⬆️</i>강화</button><button data-a="ach"><i>🏅</i>업적 ${me.got.length}/${cfg.achievements.length}</button><button data-a="top"><i>📊</i>내 기록</button></div>
+      <div class="mini"><button data-a="help">❔ 하는 법</button><a href="privacy.html">개인정보 처리 안내</a></div>`);
+    box.classList.add('home');hero(box.querySelector('canvas'));
     let sure=0;
     bind({cont:hide,
       new:(v,b)=>{if(has&&Date.now()-sure>2500){sure=Date.now();b.textContent='한 번 더 누르면 하던 판이 지워집니다';return;}hide();track(cfg.key+(me.runs?'-again':'-first'));cfg.start(false);},
